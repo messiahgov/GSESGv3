@@ -41,9 +41,9 @@ echo.
 set /p "gameAppID=Enter the game AppID (or game name): "
 
 echo.
-echo Running gse-gen-v3.exe...
+echo Running gsesg-v3.exe...
 echo.
-"%~dp0gse-gen-v3.exe" "!gameAppID!" --output "%~dp0_output\!gameAppID!"
+"%~dp0gsesg-v3.exe" "!gameAppID!" --output "%~dp0_output\!gameAppID!"
 
 echo.
 echo ========================================

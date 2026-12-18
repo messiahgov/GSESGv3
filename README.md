@@ -37,47 +37,47 @@ clear it's a different project underneath by now.
 ## 📥 Download
 
 Grab the latest Windows build from the [Releases](../../releases) page —
-it ships as a `.7z` archive containing `gse-gen-v3.exe` and `gen_config.bat`.
+it ships as a `.7z` archive containing `gsesg-v3.exe` and `generate_settings.bat`.
 
 ## 🔑 Steam Web API Key
 
 You need a free Steam Web API key: https://steamcommunity.com/dev/apikey
 
-- Running via `gen_config.bat`: it asks for the key once and saves it to a
+- Running via `generate_settings.bat`: it asks for the key once and saves it to a
   local `api_key.txt` next to the exe (never shipped, never committed —
   it's in `.gitignore`).
-- Running `gse-gen-v3.exe` directly: pass `--api-key YOURKEY` or set the
+- Running `gsesg-v3.exe` directly: pass `--api-key YOURKEY` or set the
   `STEAM_API_KEY` environment variable.
 
 ## 📖 Usage
 
 ```shell
 # By App ID
-gse-gen-v3 1245620
+gsesg-v3 1245620
 
 # By game name
-gse-gen-v3 "Resident Evil Requiem"
+gsesg-v3 "Resident Evil Requiem"
 
 # Custom output directory
-gse-gen-v3 1245620 --output ./my_settings
+gsesg-v3 1245620 --output ./my_settings
 
 # Override username / SteamID64 / language (otherwise uses templates/configs.user.ini as-is)
-gse-gen-v3 1245620 --username "MyName" --steamid "76561198999999999" --language german
+gsesg-v3 1245620 --username "MyName" --steamid "76561198999999999" --language german
 
 # Unlock all DLC (otherwise uses whatever templates/configs.app.ini already says)
-gse-gen-v3 1245620 --unlock-all-dlc
+gsesg-v3 1245620 --unlock-all-dlc
 
 # Skip achievement images (faster)
-gse-gen-v3 1245620 --no-images
+gsesg-v3 1245620 --no-images
 
 # Skip achievements entirely
-gse-gen-v3 1245620 --no-achievements
+gsesg-v3 1245620 --no-achievements
 
 # Extract steam_interfaces.txt from a DLL
-gse-gen-v3 1245620 --steam-api "path/to/steam_api64.dll"
+gsesg-v3 1245620 --steam-api "path/to/steam_api64.dll"
 
 # Combine flags
-gse-gen-v3 "Resident Evil Requiem" --unlock-all-dlc --no-images --username "Player1"
+gsesg-v3 "Resident Evil Requiem" --unlock-all-dlc --no-images --username "Player1"
 ```
 
 ## 📁 Output Structure
@@ -107,8 +107,8 @@ GameName (AppID)/
 Next to the exe, you'll also find:
 
 ```
-gse-gen-v3.exe
-gen_config.bat
+gsesg-v3.exe
+generate_settings.bat
 api_key.txt         # your own, created on first run — never commit this
 templates/          # editable default .ini/font/sound files, seeded on first run
 release/            # auto-downloaded gbe_fork release, cached and version-checked

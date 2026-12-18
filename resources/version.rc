@@ -16,8 +16,8 @@ BEGIN
             VALUE "CompanyName", " "
             VALUE "FileDescription", "Goldberg Steam Emulator Settings Generator"
             VALUE "FileVersion", "3.0.0.0"
-            VALUE "InternalName", "gse-gen-v3.exe"
-            VALUE "OriginalFilename", "gse-gen-v3.exe"
+            VALUE "InternalName", "gsesg-v3.exe"
+            VALUE "OriginalFilename", "gsesg-v3.exe"
             VALUE "ProductName", "GSE Settings Generator"
             VALUE "ProductVersion", "3.0.0.0"
         END
