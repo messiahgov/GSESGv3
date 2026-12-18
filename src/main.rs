@@ -15,7 +15,7 @@ use std::{
 
 #[derive(Parser)]
 #[command(
-    name = "gse-gen",
+    name = "gsesg-v3",
     about = "Goldberg Steam Emulator Settings Generator v3\nGenerates a complete steam_settings folder for any Steam game.",
     version = "3.0.0"
 )]
@@ -207,7 +207,7 @@ async fn ensure_gbe_release(client: &Client) -> Result<PathBuf> {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    let tmp_7z = std::env::temp_dir().join("gse_gen_gbe_release.7z");
+    let tmp_7z = std::env::temp_dir().join("gsesg_v3_gbe_release.7z");
     fs::write(&tmp_7z, &bytes).context("writing temp 7z file")?;
     sevenz_rust2::decompress_file(&tmp_7z, exe_dir())
         .map_err(|e| anyhow!("extracting gbe_fork release 7z: {}", e))?;
