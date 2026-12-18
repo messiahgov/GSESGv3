@@ -1,142 +1,144 @@
-# 🎮 GSE-Gen v2 — Goldberg Steam Emulator Settings Generator
+# 🎮 GSESGv3 — Goldberg Steam Emulator Settings Generator v3
 
-A fast, automated **command-line tool** that generates a complete `steam_settings` directory for any Steam game, ready to use with the [Goldberg Steam Emulator (GBE)](https://github.com/Detanup01/gbe_fork).
+A fast, automated **command-line tool** that generates a complete `steam_settings`
+directory for any Steam game, ready to use with the
+[Goldberg Steam Emulator (GBE) fork](https://github.com/Detanup01/gbe_fork).
+
+This is a fork of [pranav158/GSE-GenV2](https://github.com/pranav158/GSE-GenV2),
+rebuilt on top of v2 with the changes below — renamed to **GSESGv3** to make
+clear it's a different project underneath by now.
 
 ## ✨ Features
 
-- **App ID or Name** — Pass a numeric App ID or search by game name
-- **DLC Enumeration** — Automatically fetches all DLC IDs and names
-- **Achievements** — Downloads achievement schema and icon images
-- **Branches & Depots** — Retrieves branch info and depot IDs from package data
-- **Language Detection** — Parses supported languages from Steam store data
-- **Interface Extraction** — Optionally extracts `steam_interfaces.txt` from `steam_api64.dll`
-- **Config Generation** — Produces `configs.app.ini`, `configs.user.ini`, `configs.main.ini`, `configs.overlay.ini`
-- **Beautiful CLI** — Progress bars, spinners, and colored output
+* **App ID or Name** — pass a numeric App ID or search by game name
+* **DLC Enumeration** — automatically fetches all DLC IDs and names
+* **Achievements & Stats** — downloads the achievement schema, icon images,
+  and (when the game has any) a `stats.json`
+* **Branches & Depots** — retrieves branch info and depot IDs from package data
+* **Language Detection** — parses supported languages from Steam store data
+* **Interface Extraction** — optionally extracts `steam_interfaces.txt` from `steam_api64.dll`
+* **Full config templates** — `configs.app.ini`, `configs.user.ini`,
+  `configs.main.ini`, `configs.overlay.ini` are generated from the complete,
+  documented GBE defaults (not a stripped-down minimal version), merged with
+  your game's actual data
+* **Editable defaults** — the full set of default templates, fonts and
+  notification sounds is extracted into a `templates/` folder next to the
+  exe on first run, so you can tweak your own defaults *before* generating
+  instead of patching every output afterwards
+* **Bundled emulator DLLs** — automatically downloads the latest
+  [gbe_fork](https://github.com/Detanup01/gbe_fork) release, caches it in a
+  `release/` folder next to the exe, and copies `steam_api64.dll` /
+  `steam_api.dll` straight into the output next to `steam_settings/`
+* **Best-effort architecture detection** — skips copying the DLL a game
+  doesn't need when Steam's public app data says so clearly enough (falls
+  back to copying both when it can't tell)
+* **Beautiful CLI** — progress bars, spinners, and colored output
 
-## 📋 Prerequisites
+## 📥 Download
 
-- [Rust](https://rustup.rs/) (1.70+ recommended)
-- A **Steam Web API Key** — get one free at [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey)
+Grab the latest Windows build from the [Releases](../../releases) page —
+it ships as a `.7z` archive containing `gse-gen-v3.exe` and `gen_config.bat`.
 
-## 🚀 Installation
+## 🔑 Steam Web API Key
 
-```bash
-git clone https://github.com/pranav158/GSE-GenV2.git
-cd GSE-GenV2
-cargo build --release
-```
+You need a free Steam Web API key: https://steamcommunity.com/dev/apikey
 
-The binary will be at `target/release/gse-gen.exe` (Windows) or `target/release/gse-gen` (Linux/macOS).
-
-## 🔑 API Key Configuration
-
-The tool requires a Steam Web API key. You can provide it in two ways:
-
-### Option 1: Environment Variable (Recommended)
-
-```bash
-# Linux / macOS
-export STEAM_API_KEY="YOUR_KEY_HERE"
-
-# Windows (PowerShell)
-$env:STEAM_API_KEY = "YOUR_KEY_HERE"
-
-# Windows (CMD)
-set STEAM_API_KEY=YOUR_KEY_HERE
-```
-
-Or create a `.env` file in the project root:
-
-```env
-STEAM_API_KEY=YOUR_KEY_HERE
-```
-
-### Option 2: CLI Flag
-
-```bash
-gse-gen 3764200 --api-key YOUR_KEY_HERE
-```
+- Running via `gen_config.bat`: it asks for the key once and saves it to a
+  local `api_key.txt` next to the exe (never shipped, never committed —
+  it's in `.gitignore`).
+- Running `gse-gen-v3.exe` directly: pass `--api-key YOURKEY` or set the
+  `STEAM_API_KEY` environment variable.
 
 ## 📖 Usage
 
-```bash
+```shell
 # By App ID
-gse-gen 3764200
+gse-gen-v3 1245620
 
 # By game name
-gse-gen "Resident_Evil_Requiem"
+gse-gen-v3 "Resident Evil Requiem"
 
 # Custom output directory
-gse-gen 3764200 --output ./my_settings
+gse-gen-v3 1245620 --output ./my_settings
 
-# Custom username and SteamID
-gse-gen 3764200 --username "MyName" --steamid "76561198999999999"
+# Override username / SteamID64 / language (otherwise uses templates/configs.user.ini as-is)
+gse-gen-v3 1245620 --username "MyName" --steamid "76561198999999999" --language german
 
-# Unlock all DLC
-gse-gen 3764200 --unlock-all-dlc
+# Unlock all DLC (otherwise uses whatever templates/configs.app.ini already says)
+gse-gen-v3 1245620 --unlock-all-dlc
 
 # Skip achievement images (faster)
-gse-gen 3764200 --no-images
+gse-gen-v3 1245620 --no-images
 
 # Skip achievements entirely
-gse-gen 3764200 --no-achievements
+gse-gen-v3 1245620 --no-achievements
 
 # Extract steam_interfaces.txt from a DLL
-gse-gen 3764200 --steam-api "path/to/steam_api64.dll"
+gse-gen-v3 1245620 --steam-api "path/to/steam_api64.dll"
 
 # Combine flags
-gse-gen "Resident_Evil_Requiem" --unlock-all-dlc --no-images --username "Player1"
+gse-gen-v3 "Resident Evil Requiem" --unlock-all-dlc --no-images --username "Player1"
 ```
 
 ## 📁 Output Structure
 
 ```
 GameName (AppID)/
+├── steam_api64.dll          # copied from the bundled gbe_fork release
+├── steam_api.dll            # (only the one(s) the game actually needs, best-effort)
 └── steam_settings/
     ├── steam_appid.txt
     ├── supported_languages.txt
-    ├── configs.app.ini          # DLC list + unlock_all setting
-    ├── configs.user.ini         # Username, SteamID, language
-    ├── configs.main.ini         # Connectivity settings
-    ├── configs.overlay.ini      # Overlay appearance
-    ├── branches.json            # Branch/build info
-    ├── depots.txt               # Depot IDs
-    ├── achievements.json        # Achievement definitions
-    ├── steam_interfaces.txt     # (optional) Extracted interfaces
-    ├── achievement_images/      # Achievement icons
+    ├── configs.app.ini          # full template + DLC list + unlock_all setting
+    ├── configs.user.ini         # full template, username/SteamID/language
+    ├── configs.main.ini         # full template, connectivity settings
+    ├── configs.overlay.ini      # full template, overlay appearance, font
+    ├── emu_version.txt
+    ├── branches.json            # branch/build info
+    ├── depots.txt               # depot IDs (when Steam exposes any)
+    ├── stats.json                # (when the game has any tracked stats)
+    ├── achievements.json        # achievement definitions
+    ├── steam_interfaces.txt     # (optional) extracted interfaces
+    ├── achievement_images/      # achievement icons
     ├── fonts/
     └── sounds/
 ```
 
-> **Note:** After generation, make sure to update `configs.user.ini` inside the `steam_settings` folder with your own **username**, **SteamID64**, and preferred **language**. You can also set these at generation time using `--username` and `--steamid` flags.
+Next to the exe, you'll also find:
 
-## ⚙️ CLI Reference
-
-| Argument | Description | Default |
-|---|---|---|
-| `<QUERY>` | Steam App ID or game name | *(required)* |
-| `-o, --output <DIR>` | Output directory | `<GameName> (<AppID>)` |
-| `--username <NAME>` | Username for `configs.user.ini` | `Player` |
-| `--steamid <ID>` | SteamID64 for `configs.user.ini` | `76561198999999999` |
-| `--api-key <KEY>` | Steam Web API key (or set `STEAM_API_KEY` env var) | *(required)* |
-| `--no-images` | Skip downloading achievement icons | `false` |
-| `--no-achievements` | Skip achievements entirely | `false` |
-| `--unlock-all-dlc` | Set `unlock_all=1` in DLC config | `false` |
-| `--steam-api <PATH>` | Path to `steam_api64.dll` for interface extraction | *(none)* |
-
-## 🛠️ Building from Source
-
-```bash
-# Debug build
-cargo build
-
-# Release build (optimized)
-cargo build --release
-
-# Run directly
-cargo run -- 3764200
 ```
+gse-gen-v3.exe
+gen_config.bat
+api_key.txt         # your own, created on first run — never commit this
+templates/          # editable default .ini/font/sound files, seeded on first run
+release/            # auto-downloaded gbe_fork release, cached and version-checked
+```
+
+## 🛠️ Building from source
+
+```shell
+git clone https://github.com/messiahgov/GSESGv3.git
+cd GSESGv3
+cargo build --release
+```
+
+Needs a Rust toolchain (`rustup`) and, on Windows, either the MSVC Build
+Tools or MinGW-w64 (GCC + `windres`, used for the embedded version resource).
+
+## 👥 Contributors
+
+- [messiahgov](https://github.com/messiahgov)
+- Claude (Anthropic) — AI pair-programming assistant, implementation work on
+  the v3 changes above
 
 ## 📄 License
 
-This project is provided as-is for educational and personal use.
+MIT, see [LICENSE](LICENSE) — originally authored by
+[pranav158](https://github.com/pranav158) ("Mystic") in
+[GSE-GenV2](https://github.com/pranav158/GSE-GenV2).
+
+The default `configs.*.ini` templates, notification sounds, and the bundled
+[Roboto](https://fonts.google.com/specimen/Roboto) font (Apache License 2.0)
+under `assets/` originate from the
+[gbe_fork](https://github.com/Detanup01/gbe_fork) / `gse_fork_tools`
+ecosystem and are included here only as editable starting defaults.

@@ -20,3 +20,12 @@ Desktop.ini
 
 # Generated output folders (game settings)
 */steam_settings/
+/_output/
+
+# Runtime-generated, never commit — user-editable defaults and the
+# auto-downloaded gbe_fork release, both created next to the exe on first run
+/templates/
+/release/
+
+# Your personal Steam Web API key — never commit this
+api_key.txt

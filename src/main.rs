@@ -13,13 +13,11 @@ use std::{
     time::Duration,
 };
 
-// ─── CLI ────────────────────────────────────────────────────────────────────
-
 #[derive(Parser)]
 #[command(
     name = "gse-gen",
-    about = "Goldberg Steam Emulator Settings Generator v2\nGenerates a complete steam_settings folder for any Steam game.",
-    version = "2.0.0"
+    about = "Goldberg Steam Emulator Settings Generator v3\nGenerates a complete steam_settings folder for any Steam game.",
+    version = "3.0.0"
 )]
 struct Cli {
     /// Steam App ID (e.g. 1465360) or game name (e.g. "SnowRunner")
@@ -29,13 +27,17 @@ struct Cli {
     #[arg(short, long)]
     output: Option<PathBuf>,
 
-    /// Username to put in configs.user.ini
-    #[arg(long, default_value = "Player")]
-    username: String,
+    /// Username to put in configs.user.ini (overrides the templates/ value)
+    #[arg(long)]
+    username: Option<String>,
 
-    /// SteamID64 to put in configs.user.ini
-    #[arg(long, default_value = "76561198999999999")]
-    steamid: String,
+    /// SteamID64 to put in configs.user.ini (overrides the templates/ value)
+    #[arg(long)]
+    steamid: Option<String>,
+
+    /// Language to put in configs.user.ini, e.g. "english" (overrides the templates/ value)
+    #[arg(long)]
+    language: Option<String>,
 
     /// Skip downloading achievement images
     #[arg(long)]
@@ -59,7 +61,270 @@ struct Cli {
     api_key: String,
 }
 
-// ─── Steam API types ─────────────────────────────────────────────────────────
+const TPL_MAIN_INI: &str = include_str!("../assets/configs.main.ini");
+const TPL_OVERLAY_INI: &str = include_str!("../assets/configs.overlay.ini");
+const TPL_USER_INI: &str = include_str!("../assets/configs.user.ini");
+const TPL_APP_INI: &str = include_str!("../assets/configs.app.ini");
+const FONT_ROBOTO: &[u8] = include_bytes!("../assets/fonts/Roboto-Medium.ttf");
+const SOUND_ACHIEVEMENT: &[u8] = include_bytes!("../assets/sounds/overlay_achievement_notification.wav");
+const SOUND_FRIEND: &[u8] = include_bytes!("../assets/sounds/overlay_friend_notification.wav");
+const EMU_VERSION_TXT: &str = "release\n\nyou are currently using the 'release' version of the emulator\nuse 'gse_debug_switch.exe' if you want to use the 'debug' version";
+
+struct Templates {
+    main_ini: String,
+    overlay_ini: String,
+    user_ini: String,
+    app_ini: String,
+    font: Vec<u8>,
+    sound_ach: Vec<u8>,
+    sound_friend: Vec<u8>,
+}
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn templates_dir() -> PathBuf {
+    exe_dir().join("templates")
+}
+
+fn load_templates() -> (Templates, bool) {
+    let dir = templates_dir();
+    let just_seeded = !dir.exists();
+
+    if just_seeded {
+        let _ = fs::create_dir_all(dir.join("fonts"));
+        let _ = fs::create_dir_all(dir.join("sounds"));
+        let _ = fs::write(dir.join("configs.main.ini"), TPL_MAIN_INI);
+        let _ = fs::write(dir.join("configs.overlay.ini"), TPL_OVERLAY_INI);
+        let _ = fs::write(dir.join("configs.user.ini"), TPL_USER_INI);
+        let _ = fs::write(dir.join("configs.app.ini"), TPL_APP_INI);
+        let _ = fs::write(dir.join("fonts").join("Roboto-Medium.ttf"), FONT_ROBOTO);
+        let _ = fs::write(
+            dir.join("sounds").join("overlay_achievement_notification.wav"),
+            SOUND_ACHIEVEMENT,
+        );
+        let _ = fs::write(
+            dir.join("sounds").join("overlay_friend_notification.wav"),
+            SOUND_FRIEND,
+        );
+    }
+
+    let read_str = |name: &str, default: &str| -> String {
+        fs::read_to_string(dir.join(name)).unwrap_or_else(|_| default.to_string())
+    };
+    let read_bytes = |rel: &str, default: &[u8]| -> Vec<u8> {
+        fs::read(dir.join(rel)).unwrap_or_else(|_| default.to_vec())
+    };
+
+    let tpl = Templates {
+        main_ini: read_str("configs.main.ini", TPL_MAIN_INI),
+        overlay_ini: read_str("configs.overlay.ini", TPL_OVERLAY_INI),
+        user_ini: read_str("configs.user.ini", TPL_USER_INI),
+        app_ini: read_str("configs.app.ini", TPL_APP_INI),
+        font: read_bytes("fonts/Roboto-Medium.ttf", FONT_ROBOTO),
+        sound_ach: read_bytes(
+            "sounds/overlay_achievement_notification.wav",
+            SOUND_ACHIEVEMENT,
+        ),
+        sound_friend: read_bytes(
+            "sounds/overlay_friend_notification.wav",
+            SOUND_FRIEND,
+        ),
+    };
+
+    (tpl, just_seeded)
+}
+
+const GBE_RELEASE_API: &str = "https://api.github.com/repos/Detanup01/gbe_fork/releases/latest";
+const GBE_ASSET_NAME: &str = "emu-win-release-vs26.7z";
+
+fn gbe_release_dir() -> PathBuf {
+    exe_dir().join("release")
+}
+
+async fn ensure_gbe_release(client: &Client) -> Result<PathBuf> {
+    let dir = gbe_release_dir();
+    let version_file = dir.join(".version");
+    let dll_x64 = dir.join("regular").join("x64").join("steam_api64.dll");
+    let dll_x86 = dir.join("regular").join("x86").join("steam_api.dll");
+
+    let resp: Value = client
+        .get(GBE_RELEASE_API)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .context("fetching gbe_fork latest release info")?
+        .json()
+        .await
+        .context("parsing gbe_fork release JSON")?;
+
+    let latest_tag = resp
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow!("gbe_fork release response has no tag_name"))?
+        .to_string();
+
+    let already_current = dll_x64.exists()
+        && dll_x86.exists()
+        && fs::read_to_string(&version_file)
+            .map(|v| v.trim() == latest_tag)
+            .unwrap_or(false);
+
+    if already_current {
+        return Ok(dir);
+    }
+
+    let asset_url = resp
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .and_then(|arr| {
+            arr.iter().find(|a| {
+                a.get("name").and_then(|n| n.as_str()) == Some(GBE_ASSET_NAME)
+            })
+        })
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| anyhow!("asset '{}' not found in latest gbe_fork release", GBE_ASSET_NAME))?
+        .to_string();
+
+    let sp = spinner();
+    sp.set_message(format!("Downloading gbe_fork {} ({})...", latest_tag, GBE_ASSET_NAME));
+    let bytes = client
+        .get(&asset_url)
+        .send()
+        .await
+        .context("downloading gbe_fork release asset")?
+        .bytes()
+        .await
+        .context("reading gbe_fork release asset body")?;
+    sp.finish_and_clear();
+
+    if dir.exists() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    let tmp_7z = std::env::temp_dir().join("gse_gen_gbe_release.7z");
+    fs::write(&tmp_7z, &bytes).context("writing temp 7z file")?;
+    sevenz_rust2::decompress_file(&tmp_7z, exe_dir())
+        .map_err(|e| anyhow!("extracting gbe_fork release 7z: {}", e))?;
+    let _ = fs::remove_file(&tmp_7z);
+
+    fs::write(&version_file, &latest_tag).context("writing .version marker")?;
+
+    Ok(dir)
+}
+
+fn copy_gbe_dlls(gbe_dir: Option<&PathBuf>, out_dir: &Path, arch: &DllArch) {
+    let Some(gbe_dir) = gbe_dir else { return };
+    let dll_x64 = gbe_dir.join("regular").join("x64").join("steam_api64.dll");
+    let dll_x86 = gbe_dir.join("regular").join("x86").join("steam_api.dll");
+    let want_x64 = !matches!(arch, DllArch::X86Only);
+    let want_x86 = !matches!(arch, DllArch::X64Only);
+
+    let mut copied = Vec::new();
+    if want_x64 && dll_x64.exists() {
+        if fs::copy(&dll_x64, out_dir.join("steam_api64.dll")).is_ok() {
+            copied.push("steam_api64.dll");
+        }
+    }
+    if want_x86 && dll_x86.exists() {
+        if fs::copy(&dll_x86, out_dir.join("steam_api.dll")).is_ok() {
+            copied.push("steam_api.dll");
+        }
+    }
+    if !copied.is_empty() {
+        let suffix = match arch {
+            DllArch::X64Only => " — detected 64-bit-only via appinfo",
+            DllArch::X86Only => " — detected 32-bit-only via appinfo",
+            DllArch::Both => "",
+        };
+        ok(&format!("{}                (from release/regular{})", copied.join(" + "), suffix));
+    } else {
+        warn("steam_api64.dll / steam_api.dll — release/regular not found, skipped");
+    }
+}
+
+enum DllArch {
+    X64Only,
+    X86Only,
+    Both,
+}
+
+async fn detect_dll_arch(client: &Client, app_id: u64) -> DllArch {
+    match detect_dll_arch_inner(client, app_id).await {
+        Ok(arch) => arch,
+        Err(_) => DllArch::Both,
+    }
+}
+
+fn path_arch_hint(exe: &str) -> Option<&'static str> {
+    let lower = exe.to_lowercase();
+    let is_64 = lower.contains("x64") || lower.contains("win64") || lower.contains("_64\\")
+        || lower.contains("_64/") || lower.contains("64-bit");
+    let is_32 = lower.contains("x86") || lower.contains("win32") || lower.contains("32-bit");
+    match (is_64, is_32) {
+        (true, false) => Some("64"),
+        (false, true) => Some("32"),
+        _ => None,
+    }
+}
+
+async fn detect_dll_arch_inner(client: &Client, app_id: u64) -> Result<DllArch> {
+    let info_url = format!("https://api.steamcmd.net/v1/info/{}", app_id);
+    let resp: Value = client.get(&info_url).send().await?.json().await?;
+
+    let app_key = app_id.to_string();
+    let launch = resp
+        .get("data")
+        .and_then(|d| d.get(&app_key))
+        .and_then(|a| a.get("config"))
+        .and_then(|c| c.get("launch"))
+        .and_then(|l| l.as_object())
+        .ok_or_else(|| anyhow!("no launch entries in steamcmd.net response"))?;
+
+    let mut seen_64 = false;
+    let mut seen_32 = false;
+
+    for entry in launch.values() {
+        let oslist = entry
+            .get("config")
+            .and_then(|c| c.get("oslist"))
+            .and_then(|o| o.as_str());
+        if let Some(list) = oslist {
+            if !list.split(',').any(|p| p.trim().eq_ignore_ascii_case("windows")) {
+                continue;
+            }
+        }
+        let exe = entry.get("executable").and_then(|e| e.as_str()).unwrap_or("");
+        if !exe.to_lowercase().ends_with(".exe") {
+            continue;
+        }
+
+        let arch = entry
+            .get("config")
+            .and_then(|c| c.get("osarch"))
+            .and_then(|a| a.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| path_arch_hint(exe).map(|s| s.to_string()));
+
+        match arch.as_deref() {
+            Some("64") => seen_64 = true,
+            Some("32") => seen_32 = true,
+            _ => {}
+        }
+    }
+
+    match (seen_64, seen_32) {
+        (true, false) => Ok(DllArch::X64Only),
+        (false, true) => Ok(DllArch::X86Only),
+        (true, true) => Ok(DllArch::Both),
+        (false, false) => Err(anyhow!("no architecture signal found")),
+    }
+}
 
 #[derive(Deserialize, Debug, Clone)]
 struct Achievement {
@@ -83,9 +348,59 @@ struct GbeAchievement {
     name: String,
 }
 
-// ─── Steam API helpers ────────────────────────────────────────────────────────
+#[derive(Deserialize, Serialize, Debug, Clone)]
+struct GbeStat {
+    name: String,
+    #[serde(rename = "type")]
+    stat_type: String,
+    default: String,
+    #[serde(default = "default_stat_global")]
+    global: String,
+}
 
-/// Search Steam store: returns list of (id, name)
+fn default_stat_global() -> String {
+    "0".to_string()
+}
+
+fn parse_stats(schema: &Value) -> Vec<GbeStat> {
+    schema
+        .get("game")
+        .and_then(|g| g.get("availableGameStats"))
+        .and_then(|s| s.get("stats"))
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| {
+                    let name = v.get("name")?.as_str()?.to_string();
+                    let raw_type = v.get("displayType").and_then(|t| t.as_str()).unwrap_or("int");
+                    let stat_type = if raw_type.eq_ignore_ascii_case("float") {
+                        "float"
+                    } else {
+                        "int"
+                    };
+                    let default_val = v
+                        .get("defaultvalue")
+                        .map(|d| {
+                            if stat_type == "float" {
+                                format!("{:.1}", d.as_f64().unwrap_or(0.0))
+                            } else {
+                                format!("{}", d.as_i64().unwrap_or(0))
+                            }
+                        })
+                        .unwrap_or_else(|| if stat_type == "float" { "0.0".into() } else { "0".into() });
+                    let global = if stat_type == "float" { "0.0".to_string() } else { "0".to_string() };
+                    Some(GbeStat {
+                        name,
+                        stat_type: stat_type.to_string(),
+                        default: default_val,
+                        global,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 async fn steam_search(client: &Client, query: &str) -> Result<Vec<(u64, String)>> {
     let url = format!(
         "https://store.steampowered.com/api/storesearch/?term={}&cc=us&l=english",
@@ -106,7 +421,6 @@ async fn steam_search(client: &Client, query: &str) -> Result<Vec<(u64, String)>
         .collect())
 }
 
-/// Fetch full app details (without filters so we get packages/dlc/languages)
 async fn fetch_app_details(client: &Client, app_id: u64) -> Result<Value> {
     let url = format!(
         "https://store.steampowered.com/api/appdetails/?appids={}",
@@ -126,7 +440,6 @@ async fn fetch_app_details(client: &Client, app_id: u64) -> Result<Value> {
     entry.get("data").cloned().context("No 'data' in response")
 }
 
-/// Fetch single DLC name (basic filter for speed)
 async fn fetch_dlc_name(client: &Client, dlc_id: u64) -> String {
     let url = format!(
         "https://store.steampowered.com/api/appdetails/?appids={}&filters=basic",
@@ -148,14 +461,17 @@ async fn fetch_dlc_name(client: &Client, dlc_id: u64) -> String {
         .unwrap_or_else(|| format!("DLC {}", dlc_id))
 }
 
-/// Fetch achievement schema
-async fn fetch_achievements(client: &Client, app_id: u64, api_key: &str) -> Result<Vec<Achievement>> {
+async fn fetch_schema(client: &Client, app_id: u64, api_key: &str) -> Result<Value> {
     let url = format!(
         "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key={}&appid={}&l=english",
         api_key, app_id
     );
     let resp: Value = client.get(&url).send().await?.json().await?;
-    let achievements: Vec<Achievement> = resp
+    Ok(resp)
+}
+
+fn parse_achievements(schema: &Value) -> Vec<Achievement> {
+    schema
         .get("game")
         .and_then(|g| g.get("availableGameStats"))
         .and_then(|s| s.get("achievements"))
@@ -165,11 +481,9 @@ async fn fetch_achievements(client: &Client, app_id: u64, api_key: &str) -> Resu
                 .filter_map(|v| serde_json::from_value::<Achievement>(v.clone()).ok())
                 .collect()
         })
-        .unwrap_or_default();
-    Ok(achievements)
+        .unwrap_or_default()
 }
 
-/// Fetch branch list
 async fn fetch_branches(client: &Client, app_id: u64) -> Value {
     let url = format!(
         "https://api.steampowered.com/ISteamApps/GetAppBranches/v1/?appid={}",
@@ -209,7 +523,6 @@ async fn fetch_branches(client: &Client, app_id: u64) -> Value {
     Value::Object(obj)
 }
 
-/// Fetch depot IDs from package details
 async fn fetch_depots(client: &Client, app_data: &Value) -> Vec<u64> {
     let pkg_ids: Vec<u64> = app_data
         .get("packages")
@@ -244,13 +557,10 @@ async fn fetch_depots(client: &Client, app_data: &Value) -> Vec<u64> {
     depots.into_iter().collect()
 }
 
-/// Download bytes from URL
 async fn download(client: &Client, url: &str) -> Result<Vec<u8>> {
     let bytes = client.get(url).send().await?.bytes().await?;
     Ok(bytes.to_vec())
 }
-
-// ─── Language mapping ─────────────────────────────────────────────────────────
 
 fn map_language(raw: &str) -> Option<&'static str> {
     match raw.trim().to_lowercase().as_str() {
@@ -289,7 +599,6 @@ fn map_language(raw: &str) -> Option<&'static str> {
 }
 
 fn parse_languages(raw: &str) -> Vec<&'static str> {
-    // Strip HTML tags like <strong>*</strong> and <br> variants
     let no_html = Regex::new(r"<[^>]+>").unwrap().replace_all(raw, "");
     let clean = no_html
         .replace("languages with full audio support", "")
@@ -304,8 +613,6 @@ fn parse_languages(raw: &str) -> Vec<&'static str> {
     }
     langs
 }
-
-// ─── steam_interfaces.txt extraction ─────────────────────────────────────────
 
 fn extract_interfaces(dll_path: &Path) -> Result<Vec<String>> {
     let bytes = fs::read(dll_path)?;
@@ -329,8 +636,6 @@ fn extract_interfaces(dll_path: &Path) -> Result<Vec<String>> {
     }
     Ok(found.into_iter().collect())
 }
-
-// ─── UI helpers ───────────────────────────────────────────────────────────────
 
 fn spinner() -> ProgressBar {
     let pb = ProgressBar::new_spinner();
@@ -367,17 +672,26 @@ fn warn(msg: &str) {
     println!("  {} {}", "!".yellow(), msg);
 }
 
-// ─── Main ─────────────────────────────────────────────────────────────────────
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Cli::parse();
 
     println!();
-    println!("{}", "  ╔══════════════════════════════════════════════╗".bright_blue());
-    println!("{}", "  ║   GSE Generator v2  ·  GBE Settings Builder  ║".bright_blue().bold());
-    println!("{}", "  ╚══════════════════════════════════════════════╝".bright_blue());
+    println!("{}", "  ╔══════════════════════════════════════════════════╗".bright_blue());
+    println!("{}", "  ║   GSE Generator v3.0.0  ·  GBE Settings Builder  ║".bright_blue().bold());
+    println!("{}", "  ╚══════════════════════════════════════════════════╝".bright_blue());
     println!();
+
+    let (tpl, just_seeded) = load_templates();
+    if just_seeded {
+        println!(
+            "  {} created {} next to the exe with the default .ini/font/sound files.",
+            "✓".green(),
+            "templates/".bold()
+        );
+        println!("    Edit those files BEFORE generating to change defaults for every future run.");
+        println!();
+    }
 
     let client = Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -385,7 +699,14 @@ async fn main() -> Result<()> {
         .timeout(Duration::from_secs(30))
         .build()?;
 
-    // ── Resolve App ID & Name ─────────────────────────────────────────────────
+    let gbe_dir = match ensure_gbe_release(&client).await {
+        Ok(dir) => Some(dir),
+        Err(e) => {
+            warn(&format!("gbe_fork release (steam_api DLLs) unavailable — {}", e));
+            None
+        }
+    };
+
     let (app_id, game_name) = if let Ok(id) = args.query.trim().parse::<u64>() {
         let sp = spinner();
         sp.set_message(format!("Fetching details for App ID {}...", id));
@@ -411,7 +732,6 @@ async fn main() -> Result<()> {
             return Err(anyhow!("No games found for \"{}\"", args.query));
 
         }
-        // Show top results if ambiguous
         if results.len() > 1 {
             println!("  {} Multiple matches — using top result:", "→".cyan());
             for (i, (id, name)) in results.iter().take(5).enumerate() {
@@ -433,13 +753,11 @@ async fn main() -> Result<()> {
         (id, name)
     };
 
-    // ── Full app details ──────────────────────────────────────────────────────
     let sp = spinner();
     sp.set_message("Fetching full app data...");
     let app_data = fetch_app_details(&client, app_id).await?;
     sp.finish_and_clear();
 
-    // ── Create output directories ─────────────────────────────────────────────
     let safe_name: String = game_name
         .chars()
         .map(|c| {
@@ -467,11 +785,9 @@ async fn main() -> Result<()> {
     ok(&format!("Output  {}", out_dir.display().to_string().cyan()));
     println!();
 
-    // ── steam_appid.txt ───────────────────────────────────────────────────────
     fs::write(settings.join("steam_appid.txt"), format!("{}\n", app_id))?;
     ok("steam_appid.txt");
 
-    // ── supported_languages.txt ───────────────────────────────────────────────
     let raw_langs = app_data
         .get("supported_languages")
         .and_then(|v| v.as_str())
@@ -486,7 +802,6 @@ async fn main() -> Result<()> {
         langs.len()
     ));
 
-    // ── DLCs → configs.app.ini ────────────────────────────────────────────────
     let dlc_ids: Vec<u64> = app_data
         .get("dlc")
         .and_then(|v| v.as_array())
@@ -518,49 +833,83 @@ async fn main() -> Result<()> {
         pb.finish_and_clear();
     }
 
-    let unlock = if args.unlock_all_dlc { "1" } else { "0" };
-    let mut app_ini = format!("[app::dlcs]\nunlock_all={}\n", unlock);
+    let mut dlc_lines = String::new();
     for (id, name) in &dlc_entries {
-        app_ini.push_str(&format!("{}={}\n", id, name));
+        dlc_lines.push_str(&format!("{}={}\r\n", id, name));
     }
+    let unlock_re = Regex::new(r"(?m)^unlock_all=(\d+)\r?\n").unwrap();
+    let app_ini = if let Some(caps) = unlock_re.captures(&tpl.app_ini) {
+        let current_val = &caps[1];
+        let final_val = if args.unlock_all_dlc { "1" } else { current_val };
+        let whole_match = caps.get(0).unwrap().as_str();
+        tpl.app_ini.replacen(
+            whole_match,
+            &format!("unlock_all={}\r\n{}", final_val, dlc_lines),
+            1,
+        )
+    } else {
+        let final_val = if args.unlock_all_dlc { "1" } else { "0" };
+        format!(
+            "{}\r\n[app::dlcs]\r\nunlock_all={}\r\n{}",
+            tpl.app_ini.trim_end(),
+            final_val,
+            dlc_lines
+        )
+    };
     fs::write(settings.join("configs.app.ini"), &app_ini)?;
     ok(&format!(
         "configs.app.ini          ({} DLCs)",
         dlc_entries.len()
     ));
 
-    // ── configs.user.ini ──────────────────────────────────────────────────────
-    let default_lang = langs.first().copied().unwrap_or("english");
-    fs::write(
-        settings.join("configs.user.ini"),
-        format!(
-            "[user::general]\naccount_name={}\naccount_steamid={}\nlanguage={}\n",
-            args.username, args.steamid, default_lang
-        ),
-    )?;
+    let mut user_ini = tpl.user_ini.clone();
+    if let Some(username) = &args.username {
+        user_ini = user_ini.replacen("account_name=gse_user", &format!("account_name={}", username), 1);
+    }
+    if let Some(steamid) = &args.steamid {
+        user_ini = user_ini.replacen(
+            "account_steamid=76561197960287930",
+            &format!("account_steamid={}", steamid),
+            1,
+        );
+    }
+    if let Some(language) = &args.language {
+        user_ini = user_ini.replacen("language=english", &format!("language={}", language), 1);
+    }
+    fs::write(settings.join("configs.user.ini"), &user_ini)?;
+    let shown_name = user_ini
+        .lines()
+        .find_map(|l| l.strip_prefix("account_name="))
+        .unwrap_or("?");
+    let shown_lang = user_ini
+        .lines()
+        .find_map(|l| l.strip_prefix("language="))
+        .unwrap_or("?");
     ok(&format!(
         "configs.user.ini         (name={}, lang={})",
-        args.username, default_lang
+        shown_name, shown_lang
     ));
 
-    // ── configs.main.ini ──────────────────────────────────────────────────────
-    fs::write(
-        settings.join("configs.main.ini"),
-        "[connectivity]\nlan_only=0\noffline=0\ndisable_networking=0\n\n[main]\n",
-    )?;
+    fs::write(settings.join("configs.main.ini"), &tpl.main_ini)?;
     ok("configs.main.ini");
 
-    // ── configs.overlay.ini ───────────────────────────────────────────────────
-    fs::write(
-        settings.join("configs.overlay.ini"),
-        "[overlay::general]\nenable_experimental_overlay=1\n\n\
-         [overlay::appearance]\nNotification_Rounding=10.0\n\
-         Notification_Margin_x=5.0\nNotification_Margin_y=5.0\n\
-         Notification_Animation=0.35\nPosAchievement=bot_right\n",
-    )?;
+    fs::write(settings.join("configs.overlay.ini"), &tpl.overlay_ini)?;
     ok("configs.overlay.ini");
 
-    // ── branches.json ─────────────────────────────────────────────────────────
+    fs::write(fonts_dir.join("Roboto-Medium.ttf"), &tpl.font)?;
+    fs::write(
+        sounds_dir.join("overlay_achievement_notification.wav"),
+        &tpl.sound_ach,
+    )?;
+    fs::write(
+        sounds_dir.join("overlay_friend_notification.wav"),
+        &tpl.sound_friend,
+    )?;
+    ok("fonts/ + sounds/             (overlay assets)");
+
+    fs::write(settings.join("emu_version.txt"), EMU_VERSION_TXT)?;
+    ok("emu_version.txt");
+
     let sp = spinner();
     sp.set_message("Fetching branch info...");
     let branches = fetch_branches(&client, app_id).await;
@@ -574,7 +923,6 @@ async fn main() -> Result<()> {
         branches.as_object().map(|o| o.len()).unwrap_or(0)
     ));
 
-    // ── depots.txt ────────────────────────────────────────────────────────────
     let sp = spinner();
     sp.set_message("Fetching depot IDs...");
     let depots = fetch_depots(&client, &app_data).await;
@@ -596,84 +944,93 @@ async fn main() -> Result<()> {
         ));
     }
 
-    // ── achievements.json + achievement_images/ ───────────────────────────────
     if !args.no_achievements {
         let sp = spinner();
         sp.set_message("Fetching achievements schema...");
-        let ach_result = fetch_achievements(&client, app_id, &args.api_key).await;
+        let schema_result = fetch_schema(&client, app_id, &args.api_key).await;
         sp.finish_and_clear();
 
-        match ach_result {
-            Ok(achievements) if !achievements.is_empty() => {
-                let total = achievements.len();
-                let pb = bar(total as u64, &mp);
-                pb.set_message("downloading...");
+        match schema_result {
+            Ok(schema) => {
+                let achievements = parse_achievements(&schema);
+                let stats = parse_stats(&schema);
 
-                let mut gbe_achs: Vec<GbeAchievement> = Vec::new();
-
-                for ach in &achievements {
-                    let icon_file = ach
-                        .icon
-                        .as_deref()
-                        .and_then(|u| u.rsplit('/').next())
-                        .unwrap_or("unknown.jpg")
-                        .to_string();
-                    let icongray_file = ach
-                        .icongray
-                        .as_deref()
-                        .and_then(|u| u.rsplit('/').next())
-                        .unwrap_or("unknown_gray.jpg")
-                        .to_string();
-
-                    if !args.no_images {
-                        if let Some(url) = &ach.icon {
-                            let dest = ach_images.join(&icon_file);
-                            if !dest.exists() {
-                                if let Ok(bytes) = download(&client, url).await {
-                                    let _ = fs::write(&dest, &bytes);
-                                }
-                            }
-                        }
-                        if let Some(url) = &ach.icongray {
-                            let dest = ach_images.join(&icongray_file);
-                            if !dest.exists() {
-                                if let Ok(bytes) = download(&client, url).await {
-                                    let _ = fs::write(&dest, &bytes);
-                                }
-                            }
-                        }
-                    }
-
-                    gbe_achs.push(GbeAchievement {
-                        description: ach.description.clone().unwrap_or_default(),
-                        display_name: ach.display_name.clone(),
-                        hidden: ach.hidden.unwrap_or(0),
-                        icon: format!("achievement_images/{}", icon_file),
-                        icongray: format!("achievement_images/{}", icongray_file),
-                        name: ach.name.clone(),
-                    });
-
-                    pb.set_message(ach.display_name.chars().take(40).collect::<String>());
-                    pb.inc(1);
+                if !stats.is_empty() {
+                    fs::write(settings.join("stats.json"), serde_json::to_string_pretty(&stats)?)?;
+                    ok(&format!("stats.json               ({} stats)", stats.len()));
                 }
 
-                pb.finish_and_clear();
-                fs::write(
-                    settings.join("achievements.json"),
-                    serde_json::to_string_pretty(&gbe_achs)?,
-                )?;
-                ok(&format!(
-                    "achievements.json        ({} achievements{})",
-                    total,
-                    if args.no_images { "" } else { " + images" }
-                ));
+                if !achievements.is_empty() {
+                    let total = achievements.len();
+                    let pb = bar(total as u64, &mp);
+                    pb.set_message("downloading...");
+
+                    let mut gbe_achs: Vec<GbeAchievement> = Vec::new();
+
+                    for ach in &achievements {
+                        let icon_file = ach
+                            .icon
+                            .as_deref()
+                            .and_then(|u| u.rsplit('/').next())
+                            .unwrap_or("unknown.jpg")
+                            .to_string();
+                        let icongray_file = ach
+                            .icongray
+                            .as_deref()
+                            .and_then(|u| u.rsplit('/').next())
+                            .unwrap_or("unknown_gray.jpg")
+                            .to_string();
+
+                        if !args.no_images {
+                            if let Some(url) = &ach.icon {
+                                let dest = ach_images.join(&icon_file);
+                                if !dest.exists() {
+                                    if let Ok(bytes) = download(&client, url).await {
+                                        let _ = fs::write(&dest, &bytes);
+                                    }
+                                }
+                            }
+                            if let Some(url) = &ach.icongray {
+                                let dest = ach_images.join(&icongray_file);
+                                if !dest.exists() {
+                                    if let Ok(bytes) = download(&client, url).await {
+                                        let _ = fs::write(&dest, &bytes);
+                                    }
+                                }
+                            }
+                        }
+
+                        gbe_achs.push(GbeAchievement {
+                            description: ach.description.clone().unwrap_or_default(),
+                            display_name: ach.display_name.clone(),
+                            hidden: ach.hidden.unwrap_or(0),
+                            icon: format!("achievement_images/{}", icon_file),
+                            icongray: format!("achievement_images/{}", icongray_file),
+                            name: ach.name.clone(),
+                        });
+
+                        pb.set_message(ach.display_name.chars().take(40).collect::<String>());
+                        pb.inc(1);
+                    }
+
+                    pb.finish_and_clear();
+                    fs::write(
+                        settings.join("achievements.json"),
+                        serde_json::to_string_pretty(&gbe_achs)?,
+                    )?;
+                    ok(&format!(
+                        "achievements.json        ({} achievements{})",
+                        total,
+                        if args.no_images { "" } else { " + images" }
+                    ));
+                } else {
+                    warn("achievements.json — no achievements for this game");
+                }
             }
-            Ok(_) => warn("achievements.json — no achievements for this game"),
             Err(e) => warn(&format!("achievements.json — {}", e)),
         }
     }
 
-    // ── steam_interfaces.txt (optional) ───────────────────────────────────────
     if let Some(dll) = &args.steam_api {
         info(&format!(
             "Extracting interfaces from {}...",
@@ -695,7 +1052,9 @@ async fn main() -> Result<()> {
         }
     }
 
-    // ── Summary ───────────────────────────────────────────────────────────────
+    let dll_arch = detect_dll_arch(&client, app_id).await;
+    copy_gbe_dlls(gbe_dir.as_ref(), &out_dir, &dll_arch);
+
     println!();
     println!(
         "{}",
