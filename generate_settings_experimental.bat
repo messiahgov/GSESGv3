@@ -13,7 +13,7 @@ if "!STEAM_API_KEY!"=="" (
     cls
     echo ========================================
     echo    GSE Settings Generator v3.0.0
-    echo    (Experimental DLLs)
+    echo    ^(Experimental DLLs^)
     echo ========================================
     echo.
     echo No Steam Web API key found in api_key.txt.
@@ -36,7 +36,7 @@ if "!STEAM_API_KEY!"=="" (
 cls
 echo ========================================
 echo    GSE Settings Generator v3.0.0
-echo    (Experimental DLLs)
+echo    ^(Experimental DLLs^)
 echo ========================================
 echo.
 echo This uses the EXPERIMENTAL steam_api64.dll / steam_api.dll from the
