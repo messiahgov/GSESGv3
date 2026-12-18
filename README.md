@@ -56,13 +56,13 @@ You need a free Steam Web API key: https://steamcommunity.com/dev/apikey
 gsesg-v3 1245620
 
 # By game name
-gsesg-v3 "Resident Evil Requiem"
+gsesg-v3 "Elden Ring"
 
 # Custom output directory
 gsesg-v3 1245620 --output ./my_settings
 
 # Override username / SteamID64 / language (otherwise uses templates/configs.user.ini as-is)
-gsesg-v3 1245620 --username "MyName" --steamid "76561198999999999" --language german
+gsesg-v3 1245620 --username "MyName" --steamid "76561197960287930" --language english
 
 # Unlock all DLC (otherwise uses whatever templates/configs.app.ini already says)
 gsesg-v3 1245620 --unlock-all-dlc
@@ -77,7 +77,7 @@ gsesg-v3 1245620 --no-achievements
 gsesg-v3 1245620 --steam-api "path/to/steam_api64.dll"
 
 # Combine flags
-gsesg-v3 "Resident Evil Requiem" --unlock-all-dlc --no-images --username "Player1"
+gsesg-v3 "Elden Ring" --unlock-all-dlc --no-images --username "Player1"
 ```
 
 ## 📁 Output Structure
