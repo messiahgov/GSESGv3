@@ -661,7 +661,7 @@ fn bar(len: u64, mp: &MultiProgress) -> ProgressBar {
 }
 
 fn ok(msg: &str) {
-    println!("  {} {}", "✓".green().bold(), msg);
+    println!("  {} {}", "+".green().bold(), msg);
 }
 
 fn info(msg: &str) {
@@ -674,19 +674,22 @@ fn warn(msg: &str) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(windows)]
+    let _ = colored::control::set_virtual_terminal(true);
+
     let args = Cli::parse();
 
     println!();
-    println!("{}", "  ╔══════════════════════════════════════════════════╗".bright_blue());
-    println!("{}", "  ║   GSE Generator v3.0.0  ·  GBE Settings Builder  ║".bright_blue().bold());
-    println!("{}", "  ╚══════════════════════════════════════════════════╝".bright_blue());
+    println!("{}", "  ╔══════════════════════════════════╗".bright_blue());
+    println!("{}", "  ║   GSE Settings Generator v3.0.0  ║".bright_blue().bold());
+    println!("{}", "  ╚══════════════════════════════════╝".bright_blue());
     println!();
 
     let (tpl, just_seeded) = load_templates();
     if just_seeded {
         println!(
             "  {} created {} next to the exe with the default .ini/font/sound files.",
-            "✓".green(),
+            "+".green(),
             "templates/".bold()
         );
         println!("    Edit those files BEFORE generating to change defaults for every future run.");

@@ -127,7 +127,8 @@ Tools or MinGW-w64 (GCC + `windres`, used for the embedded version resource).
 
 ## 👥 Contributors
 
-- [messiahgov](https://github.com/messiahgov)
+- [pranav158](https://github.com/pranav158) ("Mystic") — original author of GSE-GenV2 (v2)
+- [messiahgov](https://github.com/messiahgov) — GSESGv3 (v3) changes
 - Claude (Anthropic) — AI pair-programming assistant, implementation work on
   the v3 changes above
 

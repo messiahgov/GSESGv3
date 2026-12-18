@@ -12,7 +12,7 @@ if exist "%KEYFILE%" (
 if "!STEAM_API_KEY!"=="" (
     cls
     echo ========================================
-    echo    GSE-Gen v3.0.0 - Config Generator
+    echo    GSE Settings Generator v3.0.0
     echo ========================================
     echo.
     echo No Steam Web API key found in api_key.txt.
@@ -34,7 +34,7 @@ if "!STEAM_API_KEY!"=="" (
 :menu
 cls
 echo ========================================
-echo    GSE-Gen v3.0.0 - Config Generator
+echo    GSE Settings Generator v3.0.0
 echo ========================================
 echo.
 
