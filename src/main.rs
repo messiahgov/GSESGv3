@@ -423,7 +423,7 @@ async fn steam_search(client: &Client, query: &str) -> Result<Vec<(u64, String)>
 
 async fn fetch_app_details(client: &Client, app_id: u64) -> Result<Value> {
     let url = format!(
-        "https://store.steampowered.com/api/appdetails/?appids={}",
+        "https://store.steampowered.com/api/appdetails/?appids={}&cc=us&l=english",
         app_id
     );
     let resp: Value = client.get(&url).send().await?.json().await?;
@@ -442,7 +442,7 @@ async fn fetch_app_details(client: &Client, app_id: u64) -> Result<Value> {
 
 async fn fetch_dlc_name(client: &Client, dlc_id: u64) -> String {
     let url = format!(
-        "https://store.steampowered.com/api/appdetails/?appids={}&filters=basic",
+        "https://store.steampowered.com/api/appdetails/?appids={}&filters=basic&cc=us&l=english",
         dlc_id
     );
     let resp = match client.get(&url).send().await {
