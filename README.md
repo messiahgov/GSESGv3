@@ -32,19 +32,31 @@ clear it's a different project underneath by now.
 * **Best-effort architecture detection** — skips copying the DLL a game
   doesn't need when Steam's public app data says so clearly enough (falls
   back to copying both when it can't tell)
+* **Experimental DLL variant** — optionally use the experimental
+  `steam_api64.dll` / `steam_api.dll` from the gbe_fork release instead of
+  the regular ones (never touches `steamclient64.dll` / `steamclient.dll`
+  either way)
 * **Beautiful CLI** — progress bars, spinners, and colored output
 
 ## 📥 Download
 
 Grab the latest Windows build from the [Releases](../../releases) page —
-it ships as a `.7z` archive containing `gsesg-v3.exe` and `generate_settings.bat`.
+it ships as a `.7z` archive containing `gsesg-v3.exe` and three launcher
+scripts:
+
+| Script | What it does |
+|---|---|
+| `generate_settings.bat` | Plain generation, templates/ defaults as-is |
+| `generate_settings_userinput.bat` | Also asks for account name, SteamID64, language and IP country — all optional, press Enter to keep the default |
+| `generate_settings_experimental.bat` | Same as the plain one, but uses the **experimental** gbe_fork DLLs instead of the regular ones |
 
 ## 🔑 Steam Web API Key
 
 You need a free Steam Web API key: https://steamcommunity.com/dev/apikey
 
-- Running via `generate_settings.bat`: it asks for the key once and saves it to a
-  local `api_key.txt` next to the exe (never shipped, never committed —
+- Running via `generate_settings.bat` / `generate_settings_userinput.bat` /
+  `generate_settings_experimental.bat`: it asks for the key once and saves it
+  to a local `api_key.txt` next to the exe (never shipped, never committed —
   it's in `.gitignore`).
 - Running `gsesg-v3.exe` directly: pass `--api-key YOURKEY` or set the
   `STEAM_API_KEY` environment variable.
@@ -61,8 +73,11 @@ gsesg-v3 "Elden Ring"
 # Custom output directory
 gsesg-v3 1245620 --output ./my_settings
 
-# Override username / SteamID64 / language (otherwise uses templates/configs.user.ini as-is)
-gsesg-v3 1245620 --username "gse_user" --steamid "76561197960287930" --language english
+# Override username / SteamID64 / language / IP country (otherwise uses templates/configs.user.ini as-is)
+gsesg-v3 1245620 --username "gse_user" --steamid "76561197960287930" --language english --ip-country US
+
+# Use the experimental gbe_fork DLLs instead of the regular ones
+gsesg-v3 1245620 --experimental
 
 # Unlock all DLC (otherwise uses whatever templates/configs.app.ini already says)
 gsesg-v3 1245620 --unlock-all-dlc
@@ -109,6 +124,8 @@ Next to the exe, you'll also find:
 ```
 gsesg-v3.exe
 generate_settings.bat
+generate_settings_userinput.bat
+generate_settings_experimental.bat
 api_key.txt         # your own, created on first run — never commit this
 templates/          # editable default .ini/font/sound files, seeded on first run
 release/            # auto-downloaded gbe_fork release, cached and version-checked

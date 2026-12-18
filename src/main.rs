@@ -39,6 +39,10 @@ struct Cli {
     #[arg(long)]
     language: Option<String>,
 
+    /// IP country reported in configs.user.ini, e.g. "US" (overrides the templates/ value)
+    #[arg(long)]
+    ip_country: Option<String>,
+
     /// Skip downloading achievement images
     #[arg(long)]
     no_images: bool,
@@ -50,6 +54,11 @@ struct Cli {
     /// Set unlock_all=1 in configs.app.ini (unlock every DLC)
     #[arg(long)]
     unlock_all_dlc: bool,
+
+    /// Use the experimental gbe_fork DLLs instead of the regular ones
+    /// (never copies steamclient64.dll / steamclient.dll either way)
+    #[arg(long)]
+    experimental: bool,
 
     /// Path to the game's steam_api64.dll, used to extract steam_interfaces.txt
     #[arg(long)]
@@ -218,10 +227,11 @@ async fn ensure_gbe_release(client: &Client) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn copy_gbe_dlls(gbe_dir: Option<&PathBuf>, out_dir: &Path, arch: &DllArch) {
+fn copy_gbe_dlls(gbe_dir: Option<&PathBuf>, out_dir: &Path, arch: &DllArch, experimental: bool) {
     let Some(gbe_dir) = gbe_dir else { return };
-    let dll_x64 = gbe_dir.join("regular").join("x64").join("steam_api64.dll");
-    let dll_x86 = gbe_dir.join("regular").join("x86").join("steam_api.dll");
+    let variant = if experimental { "experimental" } else { "regular" };
+    let dll_x64 = gbe_dir.join(variant).join("x64").join("steam_api64.dll");
+    let dll_x86 = gbe_dir.join(variant).join("x86").join("steam_api.dll");
     let want_x64 = !matches!(arch, DllArch::X86Only);
     let want_x86 = !matches!(arch, DllArch::X64Only);
 
@@ -242,9 +252,9 @@ fn copy_gbe_dlls(gbe_dir: Option<&PathBuf>, out_dir: &Path, arch: &DllArch) {
             DllArch::X86Only => " — detected 32-bit-only via appinfo",
             DllArch::Both => "",
         };
-        ok(&format!("{}                (from release/regular{})", copied.join(" + "), suffix));
+        ok(&format!("{}                (from release/{}{})", copied.join(" + "), variant, suffix));
     } else {
-        warn("steam_api64.dll / steam_api.dll — release/regular not found, skipped");
+        warn(&format!("steam_api64.dll / steam_api.dll — release/{} not found, skipped", variant));
     }
 }
 
@@ -926,6 +936,9 @@ async fn main() -> Result<()> {
     if let Some(language) = &args.language {
         user_ini = user_ini.replacen("language=english", &format!("language={}", language), 1);
     }
+    if let Some(ip_country) = &args.ip_country {
+        user_ini = user_ini.replacen("ip_country=US", &format!("ip_country={}", ip_country), 1);
+    }
     fs::write(settings.join("configs.user.ini"), &user_ini)?;
     let shown_name = user_ini
         .lines()
@@ -1103,7 +1116,7 @@ async fn main() -> Result<()> {
     }
 
     let dll_arch = detect_dll_arch(&client, app_id).await;
-    copy_gbe_dlls(gbe_dir.as_ref(), &out_dir, &dll_arch);
+    copy_gbe_dlls(gbe_dir.as_ref(), &out_dir, &dll_arch, args.experimental);
 
     println!();
     println!(
