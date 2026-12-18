@@ -77,7 +77,7 @@ gsesg-v3 1245620 --no-achievements
 gsesg-v3 1245620 --steam-api "path/to/steam_api64.dll"
 
 # Combine flags
-gsesg-v3 "Elden Ring" --unlock-all-dlc --no-images --username "Player1"
+gsesg-v3 "Elden Ring" --unlock-all-dlc --no-images --username "gse_user"
 ```
 
 ## 📁 Output Structure
