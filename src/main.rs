@@ -440,25 +440,64 @@ async fn fetch_app_details(client: &Client, app_id: u64) -> Result<Value> {
     entry.get("data").cloned().context("No 'data' in response")
 }
 
+/// Fetches the complete DLC id list from Steam's internal appinfo (via the
+/// free api.steamcmd.net mirror), which includes bonus/bundle items that
+/// the public store appdetails "dlc" field often omits.
+async fn fetch_full_dlc_ids(client: &Client, app_id: u64) -> Vec<u64> {
+    let url = format!("https://api.steamcmd.net/v1/info/{}", app_id);
+    let resp: Value = match client.get(&url).send().await {
+        Ok(r) => match r.json().await {
+            Ok(j) => j,
+            Err(_) => return Vec::new(),
+        },
+        Err(_) => return Vec::new(),
+    };
+    resp.get("data")
+        .and_then(|d| d.get(app_id.to_string()))
+        .and_then(|a| a.get("extended"))
+        .and_then(|e| e.get("listofdlc"))
+        .and_then(|l| l.as_str())
+        .map(|s| s.split(',').filter_map(|p| p.trim().parse::<u64>().ok()).collect())
+        .unwrap_or_default()
+}
+
 async fn fetch_dlc_name(client: &Client, dlc_id: u64) -> String {
     let url = format!(
         "https://store.steampowered.com/api/appdetails/?appids={}&filters=basic&cc=us&l=english",
         dlc_id
     );
-    let resp = match client.get(&url).send().await {
-        Ok(r) => r,
-        Err(_) => return format!("DLC {}", dlc_id),
-    };
-    let json: Value = match resp.json().await {
-        Ok(j) => j,
-        Err(_) => return format!("DLC {}", dlc_id),
-    };
-    json.get(&dlc_id.to_string())
-        .and_then(|v| v.get("data"))
-        .and_then(|d| d.get("name"))
-        .and_then(|n| n.as_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("DLC {}", dlc_id))
+    let store_name = async {
+        let resp = client.get(&url).send().await.ok()?;
+        let json: Value = resp.json().await.ok()?;
+        json.get(&dlc_id.to_string())
+            .and_then(|v| v.get("data"))
+            .and_then(|d| d.get("name"))
+            .and_then(|n| n.as_str())
+            .map(|s| s.to_string())
+    }
+    .await;
+    if let Some(name) = store_name {
+        return name;
+    }
+
+    // Store appdetails fails for bonus/bundle-only items that never had a
+    // standalone storefront page — fall back to the internal appinfo name.
+    let cmd_url = format!("https://api.steamcmd.net/v1/info/{}", dlc_id);
+    if let Ok(resp) = client.get(&cmd_url).send().await {
+        if let Ok(json) = resp.json::<Value>().await {
+            if let Some(name) = json
+                .get("data")
+                .and_then(|d| d.get(dlc_id.to_string()))
+                .and_then(|a| a.get("common"))
+                .and_then(|c| c.get("name"))
+                .and_then(|n| n.as_str())
+            {
+                return name.to_string();
+            }
+        }
+    }
+
+    format!("DLC {}", dlc_id)
 }
 
 async fn fetch_schema(client: &Client, app_id: u64, api_key: &str) -> Result<Value> {
@@ -805,11 +844,19 @@ async fn main() -> Result<()> {
         langs.len()
     ));
 
-    let dlc_ids: Vec<u64> = app_data
+    let mut dlc_ids: Vec<u64> = app_data
         .get("dlc")
         .and_then(|v| v.as_array())
         .map(|arr| arr.iter().filter_map(|v| v.as_u64()).collect())
         .unwrap_or_default();
+
+    // The public store "dlc" field often misses bonus/bundle-only items —
+    // merge in the complete list from Steam's internal appinfo.
+    for id in fetch_full_dlc_ids(&client, app_id).await {
+        if !dlc_ids.contains(&id) {
+            dlc_ids.push(id);
+        }
+    }
 
     info(&format!("Fetching {} DLC name(s)...", dlc_ids.len()));
 
