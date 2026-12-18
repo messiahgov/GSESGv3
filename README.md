@@ -62,7 +62,7 @@ gsesg-v3 "Elden Ring"
 gsesg-v3 1245620 --output ./my_settings
 
 # Override username / SteamID64 / language (otherwise uses templates/configs.user.ini as-is)
-gsesg-v3 1245620 --username "MyName" --steamid "76561197960287930" --language english
+gsesg-v3 1245620 --username "gse_user" --steamid "76561197960287930" --language english
 
 # Unlock all DLC (otherwise uses whatever templates/configs.app.ini already says)
 gsesg-v3 1245620 --unlock-all-dlc
