@@ -12,9 +12,11 @@ clear it's a different project underneath by now.
 
 * **App ID or Name** — pass a numeric App ID or search by game name
 * **DLC Enumeration** — automatically fetches all DLC IDs and names
-* **Achievements & Stats** — downloads the achievement schema, icon images,
-  and (when the game has any) a `stats.json`
-* **Branches & Depots** — retrieves branch info and depot IDs from package data
+* **Achievements & Stats** — downloads the achievement schema in every
+  language the store page lists as supported (not just English), icon
+  images, and (when the game has any) a `stats.json`
+* **Branches & Depots** — retrieves branch info and the full depot ID list
+  from Steam's internal appinfo
 * **Language Detection** — parses supported languages from Steam store data
 * **Interface Extraction** — optionally extracts `steam_interfaces.txt` from `steam_api64.dll`
 * **Full config templates** — `configs.app.ini`, `configs.user.ini`,
@@ -110,9 +112,9 @@ GameName (AppID)/
     ├── configs.overlay.ini      # full template, overlay appearance, font
     ├── emu_version.txt
     ├── branches.json            # branch/build info
-    ├── depots.txt               # depot IDs (when Steam exposes any)
+    ├── depots.txt               # full depot ID list, from Steam's internal appinfo
     ├── stats.json                # (when the game has any tracked stats)
-    ├── achievements.json        # achievement definitions
+    ├── achievements.json        # achievement definitions, all supported languages
     ├── steam_interfaces.txt     # (optional) extracted interfaces
     ├── achievement_images/      # achievement icons
     ├── fonts/
