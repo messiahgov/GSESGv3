@@ -7,7 +7,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -349,12 +349,13 @@ struct Achievement {
 
 #[derive(Serialize, Debug)]
 struct GbeAchievement {
-    description: String,
+    description: BTreeMap<String, String>,
     #[serde(rename = "displayName")]
-    display_name: String,
+    display_name: BTreeMap<String, String>,
     hidden: u8,
     icon: String,
-    icongray: String,
+    #[serde(rename = "icon_gray")]
+    icon_gray: String,
     name: String,
 }
 
@@ -510,13 +511,24 @@ async fn fetch_dlc_name(client: &Client, dlc_id: u64) -> String {
     format!("DLC {}", dlc_id)
 }
 
-async fn fetch_schema(client: &Client, app_id: u64, api_key: &str) -> Result<Value> {
+async fn fetch_schema(client: &Client, app_id: u64, api_key: &str, lang: &str) -> Result<Value> {
     let url = format!(
-        "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key={}&appid={}&l=english",
-        api_key, app_id
+        "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key={}&appid={}&l={}",
+        api_key, app_id, lang
     );
     let resp: Value = client.get(&url).send().await?.json().await?;
     Ok(resp)
+}
+
+/// GBE's achievements.json uses Steam's standard API language codes as
+/// displayName/description keys, except Spanish-Latin America which is
+/// spelled "LATAM" (uppercase) instead of the usual "latam".
+fn achievement_lang_key(api_code: &str) -> String {
+    if api_code == "latam" {
+        "LATAM".to_string()
+    } else {
+        api_code.to_string()
+    }
 }
 
 fn parse_achievements(schema: &Value) -> Vec<Achievement> {
@@ -572,35 +584,35 @@ async fn fetch_branches(client: &Client, app_id: u64) -> Value {
     Value::Object(obj)
 }
 
-async fn fetch_depots(client: &Client, app_data: &Value) -> Vec<u64> {
-    let pkg_ids: Vec<u64> = app_data
-        .get("packages")
-        .and_then(|p| p.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_u64()).collect())
-        .unwrap_or_default();
+/// Fetches the app's depot IDs from Steam's internal appinfo (via the free
+/// api.steamcmd.net mirror). The public store packagedetails API no longer
+/// reliably returns a "depot_ids" field, so this is the only dependable
+/// source left for `depots.txt`.
+async fn fetch_depots(client: &Client, app_id: u64) -> Vec<u64> {
+    let url = format!("https://api.steamcmd.net/v1/info/{}", app_id);
+    let resp: Value = match client.get(&url).send().await {
+        Ok(r) => match r.json().await {
+            Ok(j) => j,
+            Err(_) => return Vec::new(),
+        },
+        Err(_) => return Vec::new(),
+    };
+    let depots_obj = match resp
+        .get("data")
+        .and_then(|d| d.get(app_id.to_string()))
+        .and_then(|a| a.get("depots"))
+        .and_then(|d| d.as_object())
+    {
+        Some(o) => o,
+        None => return Vec::new(),
+    };
 
     let mut depots: BTreeSet<u64> = BTreeSet::new();
-
-    for pkg_id in pkg_ids.iter().take(5) {
-        let url = format!(
-            "https://store.steampowered.com/api/packagedetails/?packageids={}",
-            pkg_id
-        );
-        if let Ok(resp) = client.get(&url).send().await {
-            if let Ok(json) = resp.json::<Value>().await {
-                if let Some(arr) = json
-                    .get(&pkg_id.to_string())
-                    .and_then(|v| v.get("data"))
-                    .and_then(|d| d.get("depot_ids"))
-                    .and_then(|d| d.as_array())
-                {
-                    for v in arr {
-                        if let Some(id) = v.as_u64() {
-                            depots.insert(id);
-                        }
-                    }
-                }
-            }
+    for key in depots_obj.keys() {
+        // The "depots" object also contains non-numeric metadata keys
+        // (branches, baselanguages, overridescddb, ...) — skip those.
+        if let Ok(id) = key.parse::<u64>() {
+            depots.insert(id);
         }
     }
     depots.into_iter().collect()
@@ -988,7 +1000,7 @@ async fn main() -> Result<()> {
 
     let sp = spinner();
     sp.set_message("Fetching depot IDs...");
-    let depots = fetch_depots(&client, &app_data).await;
+    let depots = fetch_depots(&client, app_id).await;
     sp.finish_and_clear();
 
     if depots.is_empty() {
@@ -1010,7 +1022,7 @@ async fn main() -> Result<()> {
     if !args.no_achievements {
         let sp = spinner();
         sp.set_message("Fetching achievements schema...");
-        let schema_result = fetch_schema(&client, app_id, &args.api_key).await;
+        let schema_result = fetch_schema(&client, app_id, &args.api_key, "english").await;
         sp.finish_and_clear();
 
         match schema_result {
@@ -1025,6 +1037,63 @@ async fn main() -> Result<()> {
 
                 if !achievements.is_empty() {
                     let total = achievements.len();
+
+                    // English text is always collected above. Now fetch the
+                    // same schema again for every other language the store
+                    // page lists as supported, so displayName/description
+                    // carry every translation GBE understands instead of
+                    // only English.
+                    let mut display_map: HashMap<String, BTreeMap<String, String>> = HashMap::new();
+                    let mut desc_map: HashMap<String, BTreeMap<String, String>> = HashMap::new();
+                    for ach in &achievements {
+                        display_map
+                            .entry(ach.name.clone())
+                            .or_default()
+                            .insert("english".to_string(), ach.display_name.clone());
+                        if let Some(d) = &ach.description {
+                            desc_map
+                                .entry(ach.name.clone())
+                                .or_default()
+                                .insert("english".to_string(), d.clone());
+                        }
+                    }
+
+                    let extra_langs: Vec<&str> = langs.iter().copied().filter(|l| *l != "english").collect();
+                    if !extra_langs.is_empty() {
+                        let lp = bar(extra_langs.len() as u64, &mp);
+                        lp.set_message("fetching translations...");
+                        for chunk in extra_langs.chunks(5) {
+                            let tasks: Vec<_> = chunk
+                                .iter()
+                                .map(|&lang| {
+                                    let c = client.clone();
+                                    let key = args.api_key.clone();
+                                    async move { (lang, fetch_schema(&c, app_id, &key, lang).await) }
+                                })
+                                .collect();
+                            let results = futures::future::join_all(tasks).await;
+                            for (lang, res) in results {
+                                if let Ok(schema_l) = res {
+                                    let json_key = achievement_lang_key(lang);
+                                    for ach in parse_achievements(&schema_l) {
+                                        display_map
+                                            .entry(ach.name.clone())
+                                            .or_default()
+                                            .insert(json_key.clone(), ach.display_name.clone());
+                                        if let Some(d) = &ach.description {
+                                            desc_map
+                                                .entry(ach.name.clone())
+                                                .or_default()
+                                                .insert(json_key.clone(), d.clone());
+                                        }
+                                    }
+                                }
+                                lp.inc(1);
+                            }
+                        }
+                        lp.finish_and_clear();
+                    }
+
                     let pb = bar(total as u64, &mp);
                     pb.set_message("downloading...");
 
@@ -1064,11 +1133,11 @@ async fn main() -> Result<()> {
                         }
 
                         gbe_achs.push(GbeAchievement {
-                            description: ach.description.clone().unwrap_or_default(),
-                            display_name: ach.display_name.clone(),
+                            description: desc_map.get(&ach.name).cloned().unwrap_or_default(),
+                            display_name: display_map.get(&ach.name).cloned().unwrap_or_default(),
                             hidden: ach.hidden.unwrap_or(0),
                             icon: format!("achievement_images/{}", icon_file),
-                            icongray: format!("achievement_images/{}", icongray_file),
+                            icon_gray: format!("achievement_images/{}", icongray_file),
                             name: ach.name.clone(),
                         });
 
@@ -1082,8 +1151,9 @@ async fn main() -> Result<()> {
                         serde_json::to_string_pretty(&gbe_achs)?,
                     )?;
                     ok(&format!(
-                        "achievements.json        ({} achievements{})",
+                        "achievements.json        ({} achievements, {} language(s){})",
                         total,
+                        extra_langs.len() + 1,
                         if args.no_images { "" } else { " + images" }
                     ));
                 } else {
