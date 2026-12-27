@@ -546,42 +546,60 @@ fn parse_achievements(schema: &Value) -> Vec<Achievement> {
 }
 
 async fn fetch_branches(client: &Client, app_id: u64) -> Value {
-    let url = format!(
-        "https://api.steampowered.com/ISteamApps/GetAppBranches/v1/?appid={}",
-        app_id
-    );
     let default = || json!({ "public": { "BuildID": "0", "TimeUpdated": "0" } });
-    let resp = match client.get(&url).send().await {
-        Ok(r) => r,
+
+    // The public ISteamApps/GetAppBranches Web API endpoint no longer exists
+    // (verified live — "Method 'GetAppBranches' not found"). Steam's internal
+    // appinfo via the free api.steamcmd.net mirror still has the full branch
+    // list (same source already used for depots/DLC).
+    let url = format!("https://api.steamcmd.net/v1/info/{}", app_id);
+    let resp: Value = match client.get(&url).send().await {
+        Ok(r) => match r.json().await {
+            Ok(j) => j,
+            Err(_) => return default(),
+        },
         Err(_) => return default(),
     };
-    let v: Value = match resp.json().await {
-        Ok(j) => j,
-        Err(_) => return default(),
-    };
-    let branches = match v.get("branches").and_then(|b| b.as_array()) {
-        Some(arr) => arr,
+    let branches = match resp
+        .get("data")
+        .and_then(|d| d.get(app_id.to_string()))
+        .and_then(|a| a.get("depots"))
+        .and_then(|d| d.get("branches"))
+        .and_then(|b| b.as_object())
+    {
+        Some(b) => b,
         None => return default(),
     };
-    let mut obj = serde_json::Map::new();
-    for b in branches {
-        let name = match b.get("name").and_then(|n| n.as_str()) {
-            Some(n) => n.to_string(),
-            None => continue,
-        };
-        let mut entry = serde_json::Map::new();
-        if let Some(bid) = b.get("buildid").and_then(|v| v.as_u64()) {
-            entry.insert("BuildID".into(), json!(bid.to_string()));
-        }
-        if let Some(tu) = b.get("timeupdated").and_then(|v| v.as_u64()) {
-            entry.insert("TimeUpdated".into(), json!(tu.to_string()));
-        }
-        if let Some(pwd) = b.get("pwdrequired").and_then(|v| v.as_u64()) {
-            entry.insert("PasswordRequired".into(), json!(pwd));
-        }
-        obj.insert(name, Value::Object(entry));
+
+    fn as_string(v: &Value) -> Option<String> {
+        v.as_str()
+            .map(|s| s.to_string())
+            .or_else(|| v.as_u64().map(|n| n.to_string()))
     }
-    Value::Object(obj)
+
+    let mut obj = serde_json::Map::new();
+    for (name, b) in branches {
+        let mut entry = serde_json::Map::new();
+        if let Some(bid) = b.get("buildid").and_then(as_string) {
+            entry.insert("BuildID".into(), json!(bid));
+        }
+        if let Some(tu) = b.get("timeupdated").and_then(as_string) {
+            entry.insert("TimeUpdated".into(), json!(tu));
+        }
+        if let Some(pwd) = b.get("pwdrequired").and_then(as_string) {
+            if let Ok(n) = pwd.parse::<u64>() {
+                entry.insert("PasswordRequired".into(), json!(n));
+            }
+        }
+        if !entry.is_empty() {
+            obj.insert(name.clone(), Value::Object(entry));
+        }
+    }
+    if obj.is_empty() {
+        default()
+    } else {
+        Value::Object(obj)
+    }
 }
 
 /// Fetches the app's depot IDs from Steam's internal appinfo (via the free
@@ -663,6 +681,7 @@ fn parse_languages(raw: &str) -> Vec<&'static str> {
     let no_html = Regex::new(r"<[^>]+>").unwrap().replace_all(raw, "");
     let clean = no_html
         .replace("languages with full audio support", "")
+        .replace('*', "")
         .replace("  ", " ");
     let mut langs = Vec::new();
     for part in clean.split(',') {
